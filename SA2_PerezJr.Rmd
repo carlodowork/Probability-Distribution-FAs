@@ -1,0 +1,318 @@
+---
+title: "APM1110 Summative Assessment 2: Real-World Applications of Probability Distributions"
+author: "Perez Jr."
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  pdf_document:
+    number_sections: true
+    latex_engine: pdflatex
+    fig_caption: false
+  html_document: default
+header-includes:
+  - \usepackage{amsmath}
+  - \usepackage{float}
+---
+
+```{r knit-setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      comment = "#>", fig.pos = "H", out.width = "95%")
+```
+
+**Dataset and citation.** Nash, W., Sellers, T., Talbot, S., Cawthorn, A., & Ford, W. (1994). *Abalone* [Dataset]. UCI Machine Learning Repository. https://doi.org/10.24432/C55C7W. The file `abalone.data` must be in the same folder as this `.Rmd`; it is downloaded from UCI if missing.
+
+# Part I. Dataset Exploration and Preparation
+
+The Abalone data record 4,177 abalones with Sex (F, M, I), Length, Diameter and Height (mm, scaled), Whole, Shucked, Viscera and Shell weight (g, scaled), and Rings (age $\approx$ Rings + 1.5 years). Random variables used: $X$ = Whole weight (continuous, ratio scale), $L$ = Length (continuous, ratio), $R$ = Rings (discrete, nonnegative count), and $S$ = Sex (nominal).
+
+```{r setup-data}
+set.seed(2024)
+dir.create("figures", showWarnings = FALSE)
+f <- "abalone.data"
+if (!file.exists(f))
+  download.file("https://archive.ics.uci.edu/ml/machine-learning-databases/abalone/abalone.data", f)
+ab <- read.csv(f, header = FALSE,
+  col.names = c("Sex","Length","Diameter","Height","Whole","Shucked","Viscera","Shell","Rings"))
+ab$Sex <- factor(ab$Sex, levels = c("F","M","I"))
+```
+
+```{r part1}
+cat("\n=== PART I ===\n")
+cat("n =", nrow(ab), "| missing =", sum(is.na(ab)), "| duplicate rows =", sum(duplicated(ab)), "\n")
+cat("Rows with Height == 0:", sum(ab$Height == 0), "\n")
+print(table(ab$Sex))
+ab <- ab[ab$Height > 0, ]                      # remove 2 physically impossible rows
+cat("n after cleaning =", nrow(ab), "\n")
+num <- ab[, -1]
+desc <- t(sapply(num, function(v) c(mean = mean(v), sd = sd(v), min = min(v),
+        Q1 = quantile(v, .25), median = median(v), Q3 = quantile(v, .75), max = max(v))))
+print(round(desc, 4))
+skew <- function(v) mean((v - mean(v))^3) / mean((v - mean(v))^2)^1.5
+
+png("figures/f1_hist.png", 1350, 750, res = 150); par(mfrow = c(2,3))
+for (v in c("Length","Whole","Shucked","Viscera","Shell","Rings"))
+  hist(ab[[v]], breaks = 30, main = v, xlab = v, col = "#3b6ea5", border = "white")
+invisible(dev.off())
+png("figures/f1b.png", 1200, 450, res = 150); par(mfrow = c(1,2))
+boxplot(Whole ~ Sex, ab, main = "Whole weight by Sex", col = "#9db9d9")
+barplot(table(ab$Sex), main = "Sex counts", col = "#3b6ea5"); invisible(dev.off())
+```
+
+**Preparation.** There are no missing values and no duplicate rows. Two abalones have Height $=0$, which is physically impossible, so they were removed ($n=4175$). Whole weight is right-skewed (mean 0.829 g, median 0.800 g), Rings is a right-skewed count (mean 9.94, range 1 to 29), and Infants are noticeably lighter than Females and Males (figure below).
+
+```{r, echo=FALSE, out.width='95%', fig.align='center'}
+knitr::include_graphics('figures/f1_hist.png')
+```
+
+```{r, echo=FALSE, out.width='95%', fig.align='center'}
+knitr::include_graphics('figures/f1b.png')
+```
+
+
+# Part II. Functions of Random Variables
+
+Let $X$ be Whole weight and $Y=g(X)=\ln(1+X)$. Since $g$ is strictly increasing with inverse $g^{-1}(y)=e^y-1$,
+$$F_Y(y)=P(\ln(1+X)\le y)=P(X\le e^{y}-1)=F_X(e^{y}-1),\qquad y\ge 0.$$
+By LOTUS, $E[g(X)]=\frac1n\sum_i \ln(1+x_i)$. The empirical MGF is $\hat M_X(t)=\frac1n\sum_i e^{tx_i}$, with $M'(0)=E[X]$ and $M''(0)=E[X^2]$, so $\mathrm{Var}(X)=M''(0)-M'(0)^2$.
+
+```{r part2}
+cat("\n=== PART II ===\n")
+x <- ab$Whole; y <- log1p(x); n <- length(x)   # X = Whole weight, Y = ln(1+X)
+Fx <- ecdf(x); Fy <- ecdf(y)
+yv <- c(.2, .4, .6, .8, 1.0)
+print(round(cbind(y = yv, F_Y = Fy(yv), F_X_expy_minus_1 = Fx(exp(yv) - 1)), 4))
+EX <- mean(x); EgX <- mean(y); EX2 <- mean(x^2)
+VarX <- mean((x - EX)^2); VarY <- mean((y - EgX)^2)
+cat(sprintf("E[X]=%.4f  E[g(X)]=%.4f  g(E[X])=%.4f  E[X^2]=%.4f  Var(X)=%.4f  Var(Y)=%.4f\n",
+            EX, EgX, log1p(EX), EX2, VarX, VarY))
+cat("Delta-method Var(Y) ~", (1/(1 + EX))^2 * VarX, "\n")
+Mx <- function(t) mean(exp(t * x))
+print(round(sapply(c(-1, -.5, .5, 1), Mx), 4))
+h <- 1e-4
+cat("M'(0) ~", (Mx(h) - Mx(-h)) / (2*h), "| M''(0) ~", (Mx(h) - 2*Mx(0) + Mx(-h)) / h^2, "\n")
+cat("skew X =", skew(x), " skew Y =", skew(y), "\n")
+
+png("figures/f2.png", 1500, 450, res = 150); par(mfrow = c(1,3))
+hist(x, breaks = 40, freq = FALSE, main = "X = Whole weight (g)", col = "#3b6ea5", border = "white")
+hist(y, breaks = 40, freq = FALSE, main = "Y = ln(1+X)", col = "#c0504d", border = "white")
+plot(Fx, main = "Empirical CDFs", xlab = "value", verticals = TRUE, do.points = FALSE)
+lines(Fy, verticals = TRUE, do.points = FALSE, lty = 2, col = "red")
+legend("bottomright", c("F_X", "F_Y"), lty = 1:2, col = c("black","red"), bty = "n"); invisible(dev.off())
+png("figures/f2b.png", 700, 450, res = 150)
+tt <- seq(-2, 2, length.out = 81); plot(tt, sapply(tt, Mx), type = "l", xlab = "t", ylab = "M(t)",
+  main = "Empirical MGF of X"); abline(v = 0, col = "grey"); invisible(dev.off())
+```
+
+**Interpretation.** The CDF relation is confirmed numerically: $F_Y(y)$ and $F_X(e^y-1)$ agree at every tested $y$ (for example 0.9523 at $y=1$). The log-type transform pulls in the right tail: skewness drops from 0.530 for $X$ to $-0.039$ for $Y$, so $Y$ is nearly symmetric. $E[X]=0.8290$, $E[X^2]=0.9276$ and $\mathrm{Var}(X)=0.2404$, which matches $M''(0)-M'(0)^2=0.9276-0.8290^2$. Also $E[g(X)]=0.5681<g(E[X])=0.6038$, consistent with Jensen's inequality because $\ln(1+x)$ is concave. $\mathrm{Var}(Y)=0.0720$ is close to the delta-method value $\mathrm{Var}(X)/(1+E[X])^2=0.0719$. The numerical derivatives of $\hat M_X$ at 0 reproduce $E[X]$ and $E[X^2]$, which is what $M^{(k)}(0)=E[X^k]$ predicts.
+
+```{r, echo=FALSE, out.width='60%', fig.align='center'}
+knitr::include_graphics('figures/f2.png')
+```
+
+```{r, echo=FALSE, out.width='60%', fig.align='center'}
+knitr::include_graphics('figures/f2b.png')
+```
+
+
+# Part III. Joint and Marginal Distributions
+
+Length and Whole weight are each cut at their empirical tertiles (33.3% and 66.7% quantiles) into Low, Medium and High, so each marginal is close to $1/3$ each. The joint PMF is $p(l,w)=n_{lw}/n$.
+
+```{r part3}
+cat("\n=== PART III ===\n")
+lab <- c("Low","Medium","High")
+qL <- quantile(ab$Length, c(1/3, 2/3)); qW <- quantile(ab$Whole, c(1/3, 2/3))
+print(qL); print(qW)
+ab$Lc <- cut(ab$Length, c(-Inf, qL, Inf), labels = lab)   # (-Inf,q1], (q1,q2], (q2,Inf)
+ab$Wc <- cut(ab$Whole,  c(-Inf, qW, Inf), labels = lab)
+cnt <- table(Length = ab$Lc, Whole = ab$Wc); J <- cnt / sum(cnt)
+pL <- rowSums(J); pW <- colSums(J)
+print(cnt); print(round(J, 4)); print(round(pL, 4)); print(round(pW, 4))
+cat("sum(J) =", sum(J), "\n")
+cat("P(L in {Low,Med}, W in {Med,High}) =", sum(J[c("Low","Medium"), c("Medium","High")]), "\n")
+cat("P(L=High, W=High) =", J["High","High"], "\n")
+png("figures/f3.png", 900, 700, res = 150)
+mosaicplot(cnt, main = "Joint distribution: Length x Whole weight", color = c("#cfe0f1","#7fa8d1","#2f5f95")); invisible(dev.off())
+```
+
+**Interpretation.** Tertile cutoffs are Length $\le 0.485$, $(0.485,0.590]$, $>0.590$, and Whole weight $\le 0.5572$, $(0.5572,1.0298]$, $>1.0298$ g. The joint probabilities sum to 1 and the row and column sums reproduce the marginals (about $1/3$ each). The mass is concentrated on the diagonal: for example $P(L=\text{High},W=\text{High})=0.2972$, while the Low--High cells are exactly 0. Larger abalones are heavier, as expected. Also $P(L\in\{\text{Low},\text{Medium}\},\,W\in\{\text{Medium},\text{High}\})=0.3384$.
+
+```{r, echo=FALSE, out.width='60%', fig.align='center'}
+knitr::include_graphics('figures/f3.png')
+```
+
+
+# Part IV. Conditional Distributions and Stochastic Independence
+
+## Conditional PMFs (A)
+
+$p_{W|L}(w\mid l)=p(l,w)/p_L(l)$ and $p_{L|W}(l\mid w)=p(l,w)/p_W(w)$.
+
+```{r part4a}
+cat("\n=== PART IV-A ===\n")
+print(round(prop.table(cnt, 1), 4))            # P(W | L)
+print(round(prop.table(cnt, 2), 4))            # P(L | W)
+print(round(prop.table(table(Sex = ab$Sex, Length = ab$Lc), 1), 4))   # P(L | Sex)
+```
+
+**Interpretation.** Given Low length, 92.5% of abalones are in the Low weight class; given Medium length, 83.5% are Medium weight; given High length, 90.6% are High weight. The conditional distribution of $W$ shifts almost completely as $L$ changes. By sex, Infants are mostly Low length (68.4%), while Females (49.4%) and Males (43.5%) are mostly High.
+
+## Conditional distributions of Whole weight given Sex (B)
+
+```{r part4b}
+cat("\n=== PART IV-B ===\n")
+print(round(rbind(n = tapply(ab$Whole, ab$Sex, length), mean = tapply(ab$Whole, ab$Sex, mean),
+                  var = tapply(ab$Whole, ab$Sex, var), sd = tapply(ab$Whole, ab$Sex, sd)), 4))
+print(summary(aov(Whole ~ Sex, ab)))
+png("figures/f4.png", 1200, 450, res = 150); par(mfrow = c(1,2))
+cols <- c(F = "#c0504d", M = "#3b6ea5", I = "#6aa84f")
+plot(NA, xlim = c(0, 2.9), ylim = c(0, 2.2), xlab = "Whole weight (g)", ylab = "Density",
+     main = "Whole weight | Sex")
+for (s in levels(ab$Sex)) lines(density(ab$Whole[ab$Sex == s], from = 0), col = cols[s], lwd = 2)
+legend("topright", levels(ab$Sex), col = cols, lwd = 2, bty = "n")
+boxplot(Whole ~ Sex, ab, col = cols, main = "Boxplots"); invisible(dev.off())
+```
+
+**Interpretation.** Females and Males have similar Whole weight distributions (means 1.0465 and 0.9915 g; variances 0.1852 and 0.2214), while Infants are much lighter and less variable (mean 0.4316 g, variance 0.0820). The one-way ANOVA ($F=949$, $p<2\times10^{-16}$) confirms that the conditional means differ by Sex.
+
+```{r, echo=FALSE, out.width='95%', fig.align='center'}
+knitr::include_graphics('figures/f4.png')
+```
+
+
+## Stochastic independence (C)
+
+Independence requires $p(l,w)=p_L(l)\,p_W(w)$ for every cell.
+
+```{r part4c}
+cat("\n=== PART IV-C ===\n")
+prod <- outer(pL, pW); print(round(prod, 4)); print(round(J - prod, 4))
+cat("max |p - pX pY| =", max(abs(J - prod)), "\n")
+print(chisq.test(cnt, correct = FALSE))
+cat("Pearson r =", cor(ab$Length, ab$Whole), " Spearman =", cor(ab$Length, ab$Whole, method = "spearman"), "\n")
+```
+
+**Conclusion.** The joint cells differ greatly from the products of the marginals. For example $p(\text{Low},\text{Low})=0.3150$ but $p_L(\text{Low})p_W(\text{Low})=0.1135$, and the largest absolute gap is 0.2015. The chi-square test of independence gives $\chi^2=5867$ on 4 df ($p<2.2\times10^{-16}$). Length and Whole weight are therefore **not independent**. The correlation ($r=0.925$, Spearman $0.973$) agrees with this but is not the basis of the conclusion, since the cell-by-cell comparison already shows dependence.
+
+## Sums of independent random variables (D)
+
+If $A,B$ are independent, $M_{A+B}(t)=M_A(t)M_B(t)$ and $\mathrm{Var}(A+B)=\mathrm{Var}(A)+\mathrm{Var}(B)$. In general $\mathrm{Var}(A+B)=\mathrm{Var}(A)+\mathrm{Var}(B)+2\,\mathrm{Cov}(A,B)$.
+
+```{r part4d}
+cat("\n=== PART IV-D ===\n")
+a <- ab$Shucked; b <- ab$Viscera; N <- 1e5
+sa <- sample(a, N, TRUE); sb <- sample(b, N, TRUE)          # independent draws
+si <- sa + sb; sp <- a + b                                  # independent vs paired sums
+cat(sprintf("mean indep=%.4f paired=%.4f | var indep=%.4f paired=%.4f\n", mean(si), mean(sp), var(si), var(sp)))
+cat(sprintf("Var(A)=%.4f Var(B)=%.4f Cov=%.4f  Var(A)+Var(B)=%.4f  +2Cov=%.4f  r=%.4f\n",
+            var(a), var(b), cov(a, b), var(a) + var(b), var(a) + var(b) + 2*cov(a, b), cor(a, b)))
+print(rbind(indep = quantile(si, c(.05,.5,.95)), paired = quantile(sp, c(.05,.5,.95))))
+for (t in c(.5, 1, 2)) cat(sprintf("t=%.1f  M_paired=%.4f  M_indep=%.4f  M_A*M_B=%.4f\n", t,
+    mean(exp(t*sp)), mean(exp(t*si)), mean(exp(t*a)) * mean(exp(t*b))))
+png("figures/f5.png", 1200, 450, res = 150); par(mfrow = c(1,2))
+hist(sp, breaks = 50, freq = FALSE, col = rgb(.23,.43,.65,.5), main = "Shucked + Viscera", xlab = "sum")
+hist(si, breaks = 50, freq = FALSE, col = rgb(.75,.31,.30,.5), add = TRUE)
+legend("topright", c("paired", "independent"), fill = c(rgb(.23,.43,.65,.5), rgb(.75,.31,.30,.5)), bty = "n")
+plot(a, b, pch = 16, cex = .3, col = rgb(0,0,0,.3), xlab = "Shucked", ylab = "Viscera", main = "Observed pairs"); invisible(dev.off())
+```
+
+**Interpretation.** The means are nearly equal (0.5409 vs 0.5401), but the variances differ: 0.0616 for independent sums and 0.1066 for the paired sums. The independent value matches $\mathrm{Var}(A)+\mathrm{Var}(B)=0.0613$, while the paired value matches $\mathrm{Var}(A)+\mathrm{Var}(B)+2\mathrm{Cov}(A,B)=0.1066$. Shucked and Viscera weight are strongly positively correlated ($r=0.932$), so breaking the pairing makes the sum too narrow (5th to 95th percentile 0.177 to 0.978 vs 0.081 to 1.113). The MGF of the independent sum matches $M_AM_B$ (e.g. 1.7739 vs 1.7723 at $t=1$) but not the paired MGF (1.8169), illustrating that $M_{A+B}=M_AM_B$ requires independence.
+
+```{r, echo=FALSE, out.width='95%', fig.align='center'}
+knitr::include_graphics('figures/f5.png')
+```
+
+
+# Part V. Limit Theorems
+
+Resampling with replacement from the observed Rings gives independent, identically distributed draws from the *empirical* distribution; this does not assume the original abalones are independent. Here $\mu$ and $\sigma$ are the mean and standard deviation of that empirical distribution.
+
+## Markov and Chebyshev (A)
+
+Markov: $P(R\ge c)\le \mu/c$ for $c>0$. Chebyshev: $P(|R-\mu|\ge k\sigma)\le 1/k^2$.
+
+```{r part5a}
+cat("\n=== PART V ===\n")
+r <- ab$Rings; mu <- mean(r); sg <- sqrt(mean((r - mu)^2))
+cat(sprintf("mu=%.4f sigma=%.4f skew=%.4f\n", mu, sg, skew(r)))
+for (cc in c(12, 15, 20)) cat(sprintf("Markov c=%d: bound=%.4f empirical=%.4f\n", cc, mu/cc, mean(r >= cc)))
+for (k in c(2, 3, 4)) cat(sprintf("Chebyshev k=%d: |X-mu|>=%.3f bound=%.4f empirical=%.4f\n",
+                                  k, k*sg, 1/k^2, mean(abs(r - mu) >= k*sg)))
+```
+
+**Interpretation.** Markov and Chebyshev bounds hold but are loose: for $c=20$ the Markov bound is 0.497 against an empirical 0.0149, and for $k=2$ the Chebyshev bound is 0.25 against 0.0505. They use only the mean (and variance) and no other shape information, so they must cover the worst case over all distributions with those moments, and are bounds, not exact probabilities.
+
+## Weak Law of Large Numbers (B)
+
+```{r part5b}
+reps <- 5000; ns <- c(10, 30, 50, 100)
+means <- lapply(ns, function(m) replicate(reps, mean(sample(r, m, replace = TRUE))))
+names(means) <- ns
+for (m in ns) cat(sprintf("n=%3d mean of means=%.4f sd=%.4f sigma/sqrt(n)=%.4f P(|mean-mu|>0.5)=%.4f Chebyshev=%.4f\n",
+   m, mean(means[[as.character(m)]]), sd(means[[as.character(m)]]), sg/sqrt(m),
+   mean(abs(means[[as.character(m)]] - mu) > 0.5), sg^2/(m*0.25)))
+```
+
+```{r part5b-fig, echo=FALSE}
+png("figures/f6.png", 1650, 420, res = 150); par(mfrow = c(1,4))
+for (m in ns) { hist(means[[as.character(m)]], breaks = 40, xlim = c(5, 15), main = paste("n =", m),
+                     xlab = "sample mean", col = "#3b6ea5", border = "white"); abline(v = mu, col = "red", lwd = 2) }
+invisible(dev.off())
+```
+
+**Interpretation (WLLN).** The simulated means are centred at $\mu=9.935$ for every $n$, and their spread shrinks like $\sigma/\sqrt n$ (sd 1.031, 0.600, 0.453, 0.326 for $n=10,30,50,100$). The probability of being more than 0.5 from $\mu$ falls from 0.626 to 0.125, as the WLLN predicts. The Chebyshev values above 1 for small $n$ are valid but uninformative.
+
+```{r, echo=FALSE, out.width='95%', fig.align='center'}
+knitr::include_graphics('figures/f6.png')
+```
+
+
+## Central Limit Theorem (C)
+
+$Z_n=\dfrac{\bar X_n-\mu}{\sigma/\sqrt n}\;\xrightarrow{d}\;N(0,1)$.
+
+```{r part5c}
+png("figures/f7.png", 1650, 420, res = 150); par(mfrow = c(1,4))
+for (m in ns) {
+  Z <- (means[[as.character(m)]] - mu) / (sg / sqrt(m))
+  hist(Z, breaks = 40, freq = FALSE, xlim = c(-4, 4), main = paste("n =", m), col = "#c0504d", border = "white")
+  curve(dnorm(x), add = TRUE, lwd = 2)
+  cat(sprintf("n=%3d Z: mean=%.4f sd=%.4f skew=%.4f KS=%.4f\n", m, mean(Z), sd(Z), skew(Z),
+              suppressWarnings(ks.test(Z, "pnorm")$statistic)))
+}
+invisible(dev.off())
+png("figures/f7b.png", 900, 420, res = 150); par(mfrow = c(1,2))
+for (m in c(10, 100)) { Z <- (means[[as.character(m)]] - mu) / (sg / sqrt(m))
+  qqnorm(Z, main = paste("Q-Q, n =", m)); qqline(Z) }
+invisible(dev.off())
+```
+
+**Interpretation (CLT).** The standardized means have mean $\approx0$ and sd $\approx1$ for all $n$. Skewness falls from 0.365 ($n=10$) to 0.104 ($n=100$), and the histograms and Q-Q plots move toward the normal curve, even though Rings itself is right-skewed (skewness 1.11).
+
+```{r, echo=FALSE, out.width='95%', fig.align='center'}
+knitr::include_graphics('figures/f7.png')
+```
+
+```{r, echo=FALSE, out.width='95%', fig.align='center'}
+knitr::include_graphics('figures/f7b.png')
+```
+
+
+```{r part5c-prob}
+for (m in c(30, 50, 100)) {
+  s <- sg / sqrt(m); z <- (10 - mu) / s; zc <- (10 + 0.5/m - mu) / s
+  cat(sprintf("n=%3d P(mean>10): CLT=%.4f  CLT(continuity)=%.4f  simulated=%.4f\n", m,
+      1 - pnorm(z), 1 - pnorm(zc), mean(means[[as.character(m)]] > 10)))
+}
+```
+
+**Interpretation.** For $n=100$ the CLT gives $P(\bar X>10)\approx0.420$ (0.414 with continuity correction) against a simulated 0.405. The approximation is close, and the small gaps reflect residual skewness and simulation error with 5000 repetitions.
+
+## Interpretation (D)
+
+The WLLN says $\bar X_n\to\mu$ in probability: the sampling distribution collapses onto $\mu$ as $n$ grows. The CLT describes the *shape* of the fluctuation around $\mu$ at scale $\sigma/\sqrt n$: after standardizing it approaches $N(0,1)$.
+
+# Reproducibility
+
+```{r session}
+sessionInfo()
+```
